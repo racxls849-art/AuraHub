@@ -2602,6 +2602,7 @@ G:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", { Default = "RightShift", No
 
 -- ============ PLAYER TWEAKS: ThirdPersonUnlock / NoCombat ============
 local _tweaks = { thirdPerson = false, noCombat = false }
+getgenv().__AURAHUB_TWEAKS = _tweaks
 local _applyThirdPerson, _removeCombatTag -- forward declarations
 local G2 = Tabs.General:AddGroupbox({ Side = "Left", Name = "Player Tweaks", IconName = "user" })
 G2:AddToggle("ThirdPersonUnlock", {
@@ -2637,11 +2638,16 @@ end
 
 _removeCombatTag = function()
     if not _tweaks.noCombat then return end
-    -- One self-contained pcall: nothing here can throw out of the poll.
+    -- Self-contained pcall; delete whatever is called CombatTag under the local player's storage.
     pcall(function()
-        local myName = UILocalPlayer and UILocalPlayer.Name
-        if not myName or not PS then return end
-        local st = PS:FindFirstChild(myName)
+        local ws = workspace
+        local sf = ws:FindFirstChild("StorageFolders")
+        if not sf then return end
+        local ps = sf:FindFirstChild("PlayersStorage")
+        if not ps then return end
+        local me = game:GetService("Players").LocalPlayer
+        if not me then return end
+        local st = ps:FindFirstChild(me.Name)
         if not st then return end
         for _, obj in ipairs(st:GetChildren()) do
             if obj.Name == "CombatTag" then
