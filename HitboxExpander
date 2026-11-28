@@ -2606,12 +2606,18 @@ local G2 = Tabs.General:AddGroupbox({ Side = "Left", Name = "Player Tweaks", Ico
 G2:AddToggle("ThirdPersonUnlock", {
     Text = "ThirdPersonUnlock", Tooltip = "Unchecks FirstPersonLocked on your bow.",
     Default = false,
-    Callback = function(v) _tweaks.thirdPerson = v == true if v then _applyThirdPerson() end end,
+    Callback = function(v)
+        _tweaks.thirdPerson = v == true
+        if v then _applyThirdPerson() end
+    end,
 })
 G2:AddToggle("NoCombat", {
     Text = "No Combat", Tooltip = "Removes your CombatTag whenever it spawns.",
     Default = false,
-    Callback = function(v) _tweaks.noCombat = v == true if v then _removeCombatTag() end end,
+    Callback = function(v)
+        _tweaks.noCombat = v == true
+        if v then _removeCombatTag() end
+    end,
 })
 
 -- Local player's storage (PlayersStorage.<your name>)
