@@ -19,6 +19,7 @@ local task_wait      = task.wait
 local os_clock       = os.clock
 local string_find    = string.find
 local string_match   = string.match
+local string_lower   = string.lower
 local Vector3_new    = Vector3.new
 local Color3_fromRGB = Color3.fromRGB
 
@@ -2622,19 +2623,25 @@ G2:AddToggle("NoCombat", {
 
 -- Local player's storage (PlayersStorage.<your name>)
 local function _getMyStorage()
-    return PS:FindFirstChild(UILocalPlayer and UILocalPlayer.Name or "")
+    local ok, st = pcall(function()
+        if not PS or not UILocalPlayer then return nil end
+        return PS:FindFirstChild(UILocalPlayer.Name)
+    end)
+    return ok and st or nil
 end
 
 _applyThirdPerson = function()
     if not _tweaks.thirdPerson then return end
-    local backpack = UILocalPlayer and UILocalPlayer:FindFirstChild("Backpack")
-    if not backpack then return end
-    for _, tool in ipairs(backpack:GetChildren()) do
-        local n = tostring(tool.Name):lower()
-        if n:find("bow") or tool:GetAttribute("FirstPersonLocked") ~= nil then
-            pcall(function() tool:SetAttribute("FirstPersonLocked", false) end)
+    pcall(function()
+        local backpack = UILocalPlayer and UILocalPlayer:FindFirstChild("Backpack")
+        if not backpack then return end
+        for _, tool in ipairs(backpack:GetChildren()) do
+            local n = tostring(tool.Name):lower()
+            if n:find("bow") or tool:GetAttribute("FirstPersonLocked") ~= nil then
+                pcall(function() tool:SetAttribute("FirstPersonLocked", false) end)
+            end
         end
-    end
+    end)
 end
 
 _removeCombatTag = function()
@@ -2644,42 +2651,15 @@ _removeCombatTag = function()
     if tag then task.defer(function() if tag.Parent then pcall(function() tag:Destroy() end) end end) end
 end
 
--- Watch backpack for bows + our storage for CombatTags.
-local _myStorageConn = nil
-local function _hookMyStorage(st)
-    if not st or st.Name ~= (UILocalPlayer and UILocalPlayer.Name) then return end
-    if _myStorageConn then _myStorageConn:Disconnect() end
-    _myStorageConn = st.ChildAdded:Connect(function(child)
-        if child.Name == "CombatTag" and _tweaks.noCombat then
-            task.defer(function() if child.Parent then pcall(function() child:Destroy() end) end end)
-        end
-    end)
-    _removeCombatTag()
-end
-local _psAddedConn = PS.ChildAdded:Connect(_hookMyStorage)
-_hookMyStorage(_getMyStorage())
-if UILocalPlayer then
-    local _bpAddedConn = nil
-    local function hookBP(bp)
-        if not bp then return end
-        if _bpAddedConn then _bpAddedConn:Disconnect() end
-        _bpAddedConn = bp.ChildAdded:Connect(function(tool)
-            if _tweaks.thirdPerson then
-                local n = tostring(tool.Name):lower()
-                if n:find("bow") or tool:GetAttribute("FirstPersonLocked") ~= nil then
-                    pcall(function() tool:SetAttribute("FirstPersonLocked", false) end)
-                end
-            end
-        end)
-        _applyThirdPerson()
+-- Simple: a single 0.5s poll handles "delete if it exists / appears later".
+-- No event hooks — nothing to error, nothing to lag.
+task.spawn(function()
+    while not Library.Unloaded do
+        task.wait(0.5)
+        pcall(_applyThirdPerson)
+        pcall(_removeCombatTag)
     end
-    pcall(function()
-        UILocalPlayer.ChildAdded:Connect(function(child)
-            if child:IsA("Backpack") then hookBP(child) end
-        end)
-    end)
-    hookBP(UILocalPlayer:FindFirstChild("Backpack"))
-end
+end)
 
 local GS = Tabs.General:AddGroupbox({ Side = "Right", Name = "Dynamic Scale", IconName = "activity" })
 GS:AddToggle("Shrink Enabled", {
@@ -2780,9 +2760,6 @@ end
 task.spawn(function()
     while not Library.Unloaded do
         task.wait(0.8)
-        -- keep tweaks applied even if the game re-adds them
-        pcall(_applyThirdPerson)
-        pcall(_removeCombatTag)
         local running = isRunning()
         local ping = getPing()
         local fps = getFPS()
@@ -2807,8 +2784,6 @@ end })
 UM:AddDivider()
 UM:AddButton("Unload", function()
     safeCall(controller, "Destroy")
-    pcall(function() if _psAddedConn then _psAddedConn:Disconnect() end end)
-    pcall(function() if _myStorageConn then _myStorageConn:Disconnect() end end)
     getgenv().__AURAHUB_LE = nil
     Library:Unload()
 end)
