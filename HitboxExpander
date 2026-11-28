@@ -19,7 +19,6 @@ local task_wait      = task.wait
 local os_clock       = os.clock
 local string_find    = string.find
 local string_match   = string.match
-local string_lower   = string.lower
 local Vector3_new    = Vector3.new
 local Color3_fromRGB = Color3.fromRGB
 
@@ -706,52 +705,13 @@ local function sweepEntrySignals(entry, limb, propName, forceResweep)
 	end
 end
 
-local function collectTempDisabled(realSignal, bucket)
-	if not realSignal then return bucket end
-	local conns = getconnections(realSignal)
-	for i = 1, #conns do
-		local conn = conns[i]
-		if conn.Enabled then
-			local fn = conn.Function
-			if fn and not ownWatchCallbacks[fn] then
-				conn:Disable()
-				if not bucket then bucket = {} end
-				bucket[#bucket + 1] = conn
-			end
-		end
-	end
-	return bucket
-end
-
 local function beginSuppressedWrite(entry, limb, propName)
-	if not (hasGetconnections and entry and limb) then return nil end
-	if limbData._hooksV2Installed then
-		sweepEntrySignals(entry, limb, propName, false)
-		return nil
-	end
-
-	local bucket = collectTempDisabled(entry._realChangedSig, nil)
-	if not propName then
-		for i = 1, #ALL_BLOCKED_PROPS do
-			bucket = collectTempDisabled(getRealPropSig(entry, limb, ALL_BLOCKED_PROPS[i]), bucket)
-		end
-	elseif spoofWriteKeys[propName] then
-		local canon = PROP_ALIASES[propName] or propName
-		bucket = collectTempDisabled(getRealPropSig(entry, limb, canon), bucket)
-	end
-	return bucket
-end
-
-local function reenableBatch(list)
-	for i = 1, #list do
-		pcall(list[i].Enable, list[i])
-	end
+	-- Hook-free build: no metamethods installed, nothing to suppress.
+	return nil
 end
 
 local function endSuppressedWrite(tempDisabled)
-	if tempDisabled then
-		task_defer(reenableBatch, tempDisabled)
-	end
+	-- no-op in hook-free build
 end
 
 local function rawReadCFrame(limb)
@@ -2601,9 +2561,9 @@ G:AddButton("Restart", function() safeCall(controller, "Restart") end)
 G:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", { Default = "RightShift", NoUI = true, Text = "Menu keybind" })
 
 -- ============ PLAYER TWEAKS: ThirdPersonUnlock / NoCombat ============
-local _tweaks = { thirdPerson = false, noCombat = false }
+local _tweaks = { thirdPerson = false, noCombat = false, fullbright = false }
 getgenv().__AURAHUB_TWEAKS = _tweaks
-local _applyThirdPerson, _removeCombatTag -- forward declarations
+local _applyThirdPerson, _removeCombatTag, _applyFullbright -- forward declarations
 local G2 = Tabs.General:AddGroupbox({ Side = "Left", Name = "Player Tweaks", IconName = "user" })
 G2:AddToggle("ThirdPersonUnlock", {
     Text = "ThirdPersonUnlock", Tooltip = "Unchecks FirstPersonLocked on your bow.",
@@ -2619,6 +2579,14 @@ G2:AddToggle("NoCombat", {
     Callback = function(v)
         _tweaks.noCombat = v == true
         if v then _removeCombatTag() end
+    end,
+})
+G2:AddToggle("LoopFullbright", {
+    Text = "Loop Fullbright", Tooltip = "Keeps the game bright (survives day/night + cave dark).",
+    Default = false,
+    Callback = function(v)
+        _tweaks.fullbright = v == true
+        if v then _applyFullbright() end
     end,
 })
 
@@ -2657,13 +2625,48 @@ _removeCombatTag = function()
     end)
 end
 
--- Simple: a single 0.5s poll handles "delete if it exists / appears later".
--- No event hooks — nothing to error, nothing to lag.
+-- Fullbright: re-applied on a loop so the game's day/night + cave-dark can't undo it.
+local _fbDefaults = nil
+_applyFullbright = function()
+    if not _tweaks.fullbright then return end
+    pcall(function()
+        local L = game:GetService("Lighting")
+        if not _fbDefaults then
+            _fbDefaults = {
+                Ambient = L.Ambient,
+                OutdoorAmbient = L.OutdoorAmbient,
+                Brightness = L.Brightness,
+                ClockTime = L.ClockTime,
+                FogEnd = L.FogEnd,
+                FogColor = L.FogColor,
+                TimeScale = L.TimeScale,
+            }
+        end
+        L.Ambient = Color3.new(1, 1, 1)
+        L.OutdoorAmbient = Color3.new(1, 1, 1)
+        L.Brightness = 2
+        L.ClockTime = 12
+        L.FogEnd = 100000
+        L.FogColor = Color3.fromRGB(0, 0, 0)
+        L.TimeScale = 0
+    end)
+end
+local function _restoreLighting()
+    if not _fbDefaults then return end
+    pcall(function()
+        local L = game:GetService("Lighting")
+        for k, v in pairs(_fbDefaults) do L[k] = v end
+    end)
+    _fbDefaults = nil
+end
+
+-- Simple: a single 0.5s poll handles all three tweaks. No event hooks.
 task.spawn(function()
     while not Library.Unloaded do
-        task.wait(0.5)
+        task.wait(0.1)
         pcall(_applyThirdPerson)
         pcall(_removeCombatTag)
+        pcall(_applyFullbright)
     end
 end)
 
@@ -2790,6 +2793,8 @@ end })
 UM:AddDivider()
 UM:AddButton("Unload", function()
     safeCall(controller, "Destroy")
+    _tweaks.fullbright = false
+    pcall(_restoreLighting)
     getgenv().__AURAHUB_LE = nil
     Library:Unload()
 end)
