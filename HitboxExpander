@@ -1339,7 +1339,57 @@ function LimbExtender:_isLocalChar(char)
 	return char == self._localChar or char == self._customLocalChar or (lp and lp.Character == char)
 end
 
+-- ============ TEAM CHECK ============
+-- Modes: none (everyone), different (enemies only), same (teammates only),
+-- whitelist / blacklist by team name.
+local TEAM_MODES = { none = true, different = true, same = true, whitelist = true, blacklist = true }
+
+local function _teamName(player)
+	if not player then return nil end
+	local team = player.Team
+	if team then return team.Name end
+	local tc = player.TeamColor
+	if tc then return tostring(tc) end
+	return nil
+end
+
+local function _listContains(list, name)
+	if type(list) ~= "table" or not name then return false end
+	for i = 1, #list do
+		if list[i] == name then return true end
+	end
+	for k, v in pairs(list) do
+		if v == true and k == name then return true end
+	end
+	return false
+end
+
+function LimbExtender:_teamCheck(player)
+	local s = self._settings
+	local mode = s.TEAM_MODE or "none"
+	if mode == "none" or not TEAM_MODES[mode] then return true end
+	if not player then return true end -- NPCs: no team, let through unless you want otherwise
+
+	local me = getLocalPlayer()
+	local myTeam = _teamName(me)
+	local theirTeam = _teamName(player)
+
+	if mode == "different" then
+		if myTeam == nil or theirTeam == nil then return true end
+		return myTeam ~= theirTeam
+	elseif mode == "same" then
+		if myTeam == nil or theirTeam == nil then return false end
+		return myTeam == theirTeam
+	elseif mode == "whitelist" then
+		return _listContains(s.TEAM_WHITELIST, theirTeam)
+	elseif mode == "blacklist" then
+		return not _listContains(s.TEAM_BLACKLIST, theirTeam)
+	end
+	return true
+end
+
 function LimbExtender:_onTargetAdded(player, char)
+	if player and not self:_teamCheck(player) then return end
 	if not char or self:_isLocalChar(char) then return end
 	local prevId = beginElevated()
 	local wasDead = self._deadTargets[char]
@@ -1370,6 +1420,7 @@ end
 
 function LimbExtender:_onTargetRevived(player, char)
 	if not char or self:_isLocalChar(char) then return end
+	if player and not self:_teamCheck(player) then return end
 	local prevId = beginElevated()
 	local wasDead = self._deadTargets[char]
 	self._deadTargets[char] = nil
@@ -1431,6 +1482,7 @@ end
 
 function LimbExtender:_applyLimbs(player, char, limb)
 	if not char or not limb or self:_isLocalChar(char) then return end
+	if player and not self:_teamCheck(player) then return end
 	local prevId  = beginElevated()
 	local wasDead = self._deadTargets[char]
 	self._deadTargets[char] = nil
@@ -2485,6 +2537,7 @@ IG:AddLabel("Executor: " .. executorName())
 local IL = Tabs.Info:AddGroupbox({ Side = "Right", Name = "Live Stats", IconName = "activity" })
 local StateL = IL:AddLabel("LimbExtender: running")
 local PingL = IL:AddLabel("Ping: 0 ms")
+local _dragEnabled = { value = true } -- shared with the ticker + toggle callback
 local IS = Tabs.Info:AddGroupbox({ Side = "Left", Name = "Server", IconName = "server" })
 IS:AddLabel("Game: " .. gameName)
 IS:AddLabel("Place ID: " .. tostring(game.PlaceId))
@@ -2515,6 +2568,21 @@ pcall(function()
         d.TextSize = 16
     end
 end)
+
+-- Toggle in Info -> Live Stats (click, no keybind)
+IL:AddToggle("ShowDraggable", {
+    Text = "Show Draggable", Default = true,
+    Callback = function(v)
+        _dragEnabled.value = v == true
+        if Drag then
+            pcall(function()
+                if Drag.Label then Drag.Label.Visible = _dragEnabled.value end
+                local root = Drag.Label and Drag.Label.Parent
+                if root and root:IsA("GuiObject") then root.Visible = _dragEnabled.value end
+            end)
+        end
+    end,
+})
 
 -- ============ GENERAL TAB ============
 local G = Tabs.General:AddGroupbox({ Side = "Left", Name = "Master Control", IconName = "power" })
@@ -2571,6 +2639,34 @@ local T = Tabs.Targeting:AddGroupbox({ Side = "Left", Name = "Target Selection",
 T:AddToggle("Players", { Text = "Players", Default = getFlag("PLAYER_ENABLED") ~= false, Callback = function(v) setFlag("PLAYER_ENABLED", v) end })
 T:AddToggle("NPCs", { Text = "NPCs", Default = getFlag("NPC_ENABLED") == true, Callback = function(v) setFlag("NPC_ENABLED", v) end })
 T:AddToggle("ForceField Check", { Text = "ForceField Check", Default = getFlag("FORCEFIELD_CHECK") == true, Callback = function(v) setFlag("FORCEFIELD_CHECK", v) end })
+T:AddDropdown("TeamCheckMode", {
+    Text = "Team Check", Tooltip = "Which players get their limbs modified.",
+    Values = { "none", "different", "same", "whitelist", "blacklist" },
+    Default = getFlag("TEAM_MODE") or "none",
+    Callback = function(v) setFlag("TEAM_MODE", v) end,
+})
+T:AddInput("TeamWhitelist", {
+    Text = "Team Whitelist", Tooltip = "Comma-separated team names, used with whitelist mode.",
+    Default = "", Callback = function(v)
+        local list = {}
+        for name in tostring(v):gmatch("[^,]+") do
+            name = name:match("^%s*(.-)%s*$")
+            if name ~= "" then list[#list + 1] = name end
+        end
+        setFlag("TEAM_WHITELIST", list)
+    end,
+})
+T:AddInput("TeamBlacklist", {
+    Text = "Team Blacklist", Tooltip = "Comma-separated team names, used with blacklist mode.",
+    Default = "", Callback = function(v)
+        local list = {}
+        for name in tostring(v):gmatch("[^,]+") do
+            name = name:match("^%s*(.-)%s*$")
+            if name ~= "" then list[#list + 1] = name end
+        end
+        setFlag("TEAM_BLACKLIST", list)
+    end,
+})
 local TL = Tabs.Targeting:AddGroupbox({ Side = "Right", Name = "Limb Focus", IconName = "crosshair" })
 TL:AddLabel("Target limb is controlled by the LimbExtender controller.")
 TL:AddLabel("Current: " .. tostring(getFlag("TARGET_LIMB") or "Head"))
@@ -2607,8 +2703,10 @@ task.spawn(function()
         local fps = getFPS()
         StateL:SetText("LimbExtender: " .. (running and "running" or "stopped"))
         PingL:SetText("Ping: " .. ping .. " ms | FPS: " .. fps)
-        if Drag then
-            Drag:SetText(string.format("AuraHub | LimbExtender: %s | Ping: %d ms | FPS: %d", running and "ON" or "OFF", ping, fps))
+        if Drag and _dragEnabled.value then
+            pcall(function()
+                Drag:SetText(string.format("AuraHub | LimbExtender: %s | Ping: %d ms | FPS: %d", running and "ON" or "OFF", ping, fps))
+            end)
         end
     end
 end)
