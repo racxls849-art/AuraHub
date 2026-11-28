@@ -2599,6 +2599,82 @@ G:AddButton("Stop", function() safeCall(controller, "Stop") end)
 G:AddButton("Restart", function() safeCall(controller, "Restart") end)
 G:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", { Default = "RightShift", NoUI = true, Text = "Menu keybind" })
 
+-- ============ PLAYER TWEAKS: ThirdPersonUnlock / NoCombat ============
+local _tweaks = { thirdPerson = false, noCombat = false }
+local _applyThirdPerson, _removeCombatTag -- forward declarations
+local G2 = Tabs.General:AddGroupbox({ Side = "Left", Name = "Player Tweaks", IconName = "user" })
+G2:AddToggle("ThirdPersonUnlock", {
+    Text = "ThirdPersonUnlock", Tooltip = "Unchecks FirstPersonLocked on your bow.",
+    Default = false,
+    Callback = function(v) _tweaks.thirdPerson = v == true if v then _applyThirdPerson() end end,
+})
+G2:AddToggle("NoCombat", {
+    Text = "No Combat", Tooltip = "Removes your CombatTag whenever it spawns.",
+    Default = false,
+    Callback = function(v) _tweaks.noCombat = v == true if v then _removeCombatTag() end end,
+})
+
+-- Local player's storage (PlayersStorage.<your name>)
+local function _getMyStorage()
+    return PS:FindFirstChild(UILocalPlayer and UILocalPlayer.Name or "")
+end
+
+_applyThirdPerson = function()
+    if not _tweaks.thirdPerson then return end
+    local backpack = UILocalPlayer and UILocalPlayer:FindFirstChild("Backpack")
+    if not backpack then return end
+    for _, tool in ipairs(backpack:GetChildren()) do
+        local n = tostring(tool.Name):lower()
+        if n:find("bow") or tool:GetAttribute("FirstPersonLocked") ~= nil then
+            pcall(function() tool:SetAttribute("FirstPersonLocked", false) end)
+        end
+    end
+end
+
+_removeCombatTag = function()
+    if not _tweaks.noCombat then return end
+    local st = _getMyStorage()
+    local tag = st and st:FindFirstChild("CombatTag")
+    if tag then task.defer(function() if tag.Parent then pcall(function() tag:Destroy() end) end end) end
+end
+
+-- Watch backpack for bows + our storage for CombatTags.
+local _myStorageConn = nil
+local function _hookMyStorage(st)
+    if not st or st.Name ~= (UILocalPlayer and UILocalPlayer.Name) then return end
+    if _myStorageConn then _myStorageConn:Disconnect() end
+    _myStorageConn = st.ChildAdded:Connect(function(child)
+        if child.Name == "CombatTag" and _tweaks.noCombat then
+            task.defer(function() if child.Parent then pcall(function() child:Destroy() end) end end)
+        end
+    end)
+    _removeCombatTag()
+end
+local _psAddedConn = PS.ChildAdded:Connect(_hookMyStorage)
+_hookMyStorage(_getMyStorage())
+if UILocalPlayer then
+    local _bpAddedConn = nil
+    local function hookBP(bp)
+        if not bp then return end
+        if _bpAddedConn then _bpAddedConn:Disconnect() end
+        _bpAddedConn = bp.ChildAdded:Connect(function(tool)
+            if _tweaks.thirdPerson then
+                local n = tostring(tool.Name):lower()
+                if n:find("bow") or tool:GetAttribute("FirstPersonLocked") ~= nil then
+                    pcall(function() tool:SetAttribute("FirstPersonLocked", false) end)
+                end
+            end
+        end)
+        _applyThirdPerson()
+    end
+    pcall(function()
+        UILocalPlayer.ChildAdded:Connect(function(child)
+            if child:IsA("Backpack") then hookBP(child) end
+        end)
+    end)
+    hookBP(UILocalPlayer:FindFirstChild("Backpack"))
+end
+
 local GS = Tabs.General:AddGroupbox({ Side = "Right", Name = "Dynamic Scale", IconName = "activity" })
 GS:AddToggle("Shrink Enabled", {
     Text = "Proximity Shrink", Default = getFlag("DYNAMIC_SCALE_ENABLED") ~= false,
@@ -2698,6 +2774,9 @@ end
 task.spawn(function()
     while not Library.Unloaded do
         task.wait(0.8)
+        -- keep tweaks applied even if the game re-adds them
+        pcall(_applyThirdPerson)
+        pcall(_removeCombatTag)
         local running = isRunning()
         local ping = getPing()
         local fps = getFPS()
@@ -2722,6 +2801,8 @@ end })
 UM:AddDivider()
 UM:AddButton("Unload", function()
     safeCall(controller, "Destroy")
+    pcall(function() if _psAddedConn then _psAddedConn:Disconnect() end end)
+    pcall(function() if _myStorageConn then _myStorageConn:Disconnect() end end)
     getgenv().__AURAHUB_LE = nil
     Library:Unload()
 end)
