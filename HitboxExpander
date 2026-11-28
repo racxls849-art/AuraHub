@@ -2621,15 +2621,6 @@ G2:AddToggle("NoCombat", {
     end,
 })
 
--- Local player's storage (PlayersStorage.<your name>)
-local function _getMyStorage()
-    local ok, st = pcall(function()
-        if not PS or not UILocalPlayer then return nil end
-        return PS:FindFirstChild(UILocalPlayer.Name)
-    end)
-    return ok and st or nil
-end
-
 _applyThirdPerson = function()
     if not _tweaks.thirdPerson then return end
     pcall(function()
@@ -2646,9 +2637,18 @@ end
 
 _removeCombatTag = function()
     if not _tweaks.noCombat then return end
-    local st = _getMyStorage()
-    local tag = st and st:FindFirstChild("CombatTag")
-    if tag then task.defer(function() if tag.Parent then pcall(function() tag:Destroy() end) end end) end
+    -- One self-contained pcall: nothing here can throw out of the poll.
+    pcall(function()
+        local myName = UILocalPlayer and UILocalPlayer.Name
+        if not myName or not PS then return end
+        local st = PS:FindFirstChild(myName)
+        if not st then return end
+        for _, obj in ipairs(st:GetChildren()) do
+            if obj.Name == "CombatTag" then
+                pcall(function() obj:Destroy() end)
+            end
+        end
+    end)
 end
 
 -- Simple: a single 0.5s poll handles "delete if it exists / appears later".
